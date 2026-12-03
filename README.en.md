@@ -62,4 +62,8 @@ The [strategy archive](strategies/README.md) has an index for looking up scripts
 | `pvz-probe-portable-ABI31/` | Runnable browser game and probe API documentation |
 | `pvz-probe-src-ABI31/` | Matching native source, patches, and build instructions |
 
+## Project design doc
+
+https://my.feishu.cn/wiki/ViwvwNM6YiCGraklHarcEcxdnsh?from=from_copylink
+
 See [Third-party components](THIRD_PARTY.md) for upstream versions, asset sources, and license information.
