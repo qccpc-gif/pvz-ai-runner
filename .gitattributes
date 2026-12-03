@@ -1,0 +1,11 @@
+* text=auto
+*.mjs text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.ps1 text eol=lf
+*.wasm binary
+*.zip binary
+*.tar.gz binary
+*.bundle binary
+pvz-probe-portable-ABI31/pvz-probe-portable/static/pvz-portable.js -text
+strategies/passed/**/strategy.mjs -text

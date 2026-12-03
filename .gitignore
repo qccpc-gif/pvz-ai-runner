@@ -1,0 +1,12 @@
+/.env*
+!/.env.example
+/.pvz-browser/
+/logs/
+/scratch/
+/README.txt
+**/savedata.zip
+**/userdata/
+/pvz-probe-src-ABI31/pvz-probe-src/src/
+/pvz-probe-src-ABI31/pvz-probe-src/build-probe.sh
+/pvz-probe-src-ABI31/pvz-probe-src/AGENTS.md
+/pvz-probe-portable-ABI31/pvz-probe-portable/PROMPT-原始项目用.md

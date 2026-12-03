@@ -1,0 +1,406 @@
+
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta content="width=device-width,initial-scale=1" name="viewport">
+    <title>PvZ</title>
+    <script src="static/jszip.min.js"></script>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="upload-mode">
+    <div id="upload-screen">
+        <h1>PvZ Portable</h1>
+        <div id="drop-zone">
+            <p id="drop-zone-title">正在检索资源...</p>
+            <p id="drop-zone-subtitle">如果没有自动加载，你也可以手动拖拽游戏 ZIP 包或资源文件夹到此处：</p>
+            <div id="resource-split-actions">
+                <button id="browse-zip-btn" class="resource-action" type="button">
+                    <strong>导入资源 ZIP</strong> <span>选择包含 <code>main.pak</code> 和 <code>properties/</code> 的压缩包。</span>
+                </button>
+                 <button id="browse-folder-btn" class="resource-action" type="button">
+                    <strong>选择资源文件夹</strong> <span>选择直接包含 <code>main.pak</code> 和 <code>properties/</code> 的安装目录。</span>
+                </button>
+            </div>
+            <p id="drop-zone-ready-title">开始游戏</p>
+            <p id="drop-zone-ready-subtitle">游戏资源加载成功。点击此处启动！</p>
+            <div id="file-list"></div>
+            <p id="drop-zone-reselect"><a id="reselect-link">重新选择资源</a></p>
+            <div id="loading-drop-zone" style="display:block"></div>
+            <input id="file-input" type="file" multiple webkitdirectory>
+             <input id="resource-zip-input" type="file" style="display:none" accept=".zip,application/zip,application/x-zip-compressed">
+        </div>
+        <div id="upload-save-actions">
+            <button id="upload-save-import-btn" title="在启动前从 ZIP 压缩包导入存档">导入存档 ZIP</button>
+             <button id="upload-save-import-dir-btn" title="在启动前从本地文件夹导入存档">导入存档文件夹</button>
+             <button id="upload-save-clear-btn" title="彻底删除存储在此浏览器中的所有本地存档">清除浏览器存档</button>
+        </div>
+        <input id="upload-save-import-input" type="file" style="display:none" accept=".zip">
+         <input id="upload-save-import-dir-input" type="file" style="display:none" multiple webkitdirectory>
+    </div>
+    <div id="canvas-container">
+        <canvas height="600" id="canvas" tabindex="0" width="800"></canvas>
+    </div>
+    <textarea autocapitalize="off" autocomplete="off" autocorrect="off" enterkeyhint="done" id="pvz-soft-keyboard" spellcheck="false"></textarea>
+    <script>
+        window.moduleReadyPromise = new Promise((function (n, e) { window._resolveModuleReady = n, window._rejectModuleReady = e }));
+         var Module = {
+             canvas: document.getElementById("canvas"),
+             noInitialRun: !0,
+             onRuntimeInitialized: function () { window._resolveModuleReady() },
+             onAbort: function (n) { window._rejectModuleReady(new Error(n)) },
+             print: function (n) { console.log(n) },
+             printErr: function (n) { console.warn(n) }
+         }
+    </script>
+    <script>window.Module=window.Module||{};Module.locateFile=function(p){return 'static/'+p+'?v=BB53C7A0';};</script>
+    <script src="static/pvz-portable.js?v=BB53C7A0" async></script>
+    <!-- ����B�}s0 window.PVZ*1�� await PVZ.waitReady() -->
+    <script src="pvz-api.js?v=B6BA78D9"></script>
+    <script>
+        "use strict";
+         const collectedFiles = new Map;
+         let hasPak = !1, hasProperties = !1, savesMounted = !1, gameStarted = !1, saveSyncIntervalId = null, saveSyncInFlight = null, saveSyncQueued = !1, lastSaveSyncAt = 0, saveFsReadyPromise = null;
+         const dropZone = document.getElementById("drop-zone"),
+               fileInput = document.getElementById("file-input"),
+               browseFolderBtn = document.getElementById("browse-folder-btn"),
+               browseZipBtn = document.getElementById("browse-zip-btn"),
+               resourceZipInput = document.getElementById("resource-zip-input"),
+               fileListDiv = document.getElementById("file-list"),
+               loadStatus = document.getElementById("loading-drop-zone"),
+               uploadSaveImportBtn = document.getElementById("upload-save-import-btn"),
+               uploadSaveImportDirBtn = document.getElementById("upload-save-import-dir-btn"),
+               uploadSaveClearBtn = document.getElementById("upload-save-clear-btn"),
+               uploadSaveImportInput = document.getElementById("upload-save-import-input"),
+               uploadSaveImportDirInput = document.getElementById("upload-save-import-dir-input"),
+               reselectLink = document.getElementById("reselect-link");
+         let runtimeReloadScheduled = !1;
+        function normalizeResourcePath(e) {
+             const t = e.replace(/\\/g, "/").replace(/^\/+/, "").split("/").filter(Boolean);
+             return 0 === t.length ? "" : "main.pak" === t[0] || "properties" === t[0] ? t.join("/") : t.length > 1 ? t.slice(1).join("/") : t[0]
+         }
+         function normalizeSaveImportPath(e) {
+             const t = e.replace(/\\/g, "/").replace(/^\/+/, "").split("/").filter(Boolean);
+             if (0 === t.length) return "";
+             const n = t.indexOf("userdata");
+             return n >= 0 ? t.slice(n + 1).join("/") : t.length > 1 ? t.slice(1).join("/") : t[0]
+         }
+         async function traverseEntry(e, t) {
+             if (e.isFile) {
+                 const n = await new Promise((t => e.file(t))), a = normalizeResourcePath(t ? t + "/" + e.name : e.name);
+                 if (!a) return;
+                 collectedFiles.set(a, n)
+             } else if (e.isDirectory) {
+                 const n = t ? t + "/" + e.name : e.name, a = e.createReader();
+                 let o;
+                 do {
+                     o = await new Promise(((e, t) => a.readEntries(e, t)));
+                     for (const e of o) await traverseEntry(e, n)
+                 } while (o.length > 0)
+             }
+         }
+         function handleFileList(e) {
+             for (const t of e) {
+                 const e = normalizeResourcePath(t.webkitRelativePath || t.name);
+                 e && collectedFiles.set(e, t)
+             }
+         }
+         async function importResourceZip(e, t, { throwOnError = false } = {}) {
+             t.disabled = !0;
+             const n = t.innerHTML;
+             t.textContent = "正在解压并导入资源包...";
+             try {
+                 const t = await JSZip.loadAsync(e), n = Object.keys(t.files).filter((e => !t.files[e].dir));
+                 for (const e of n) {
+                     const n = normalizeResourcePath(e);
+                     if (!n) continue;
+                     const a = await t.files[e].async("uint8array");
+                     collectedFiles.set(n, new File([a], n.split("/").pop()))
+                 }
+             } catch (e) {
+                 if (throwOnError) throw e;
+                 console.error("资源包导入失败:", e), alert("资源包解压或解析失败: " + e.message)
+             } finally {
+                 t.disabled = !1, t.innerHTML = n
+             }
+         }
+         function refreshUI() {
+             hasPak = collectedFiles.has("main.pak"), hasProperties = !1;
+             for (const e of collectedFiles.keys()) if (e.startsWith("properties/")) { hasProperties = !0; break }
+             const e = hasPak && hasProperties, t = collectedFiles.size > 0;
+             if (fileListDiv.innerHTML = "", t) {
+                 const e = (e, t) => {
+                     const n = document.createElement("div");
+                     n.textContent = (t ? "✓ " : "✗ ") + e, n.className = t ? "ok" : "missing", fileListDiv.appendChild(n)
+                 };
+                 e("main.pak", hasPak), e("properties/", hasProperties)
+             }
+             fileListDiv.classList.toggle("has-items", t), dropZone.classList.toggle("ready", e), e ? (dropZone.setAttribute("tabindex", "0"), dropZone.setAttribute("role", "button"), dropZone.setAttribute("aria-label", "开始游戏")) : (dropZone.removeAttribute("tabindex"), dropZone.removeAttribute("role"), dropZone.removeAttribute("aria-label"))
+             if (e && !gameStarted) { startGame(); }
+         }
+         function handleDropZoneActivate(e) {
+             dropZone.classList.contains("ready") && (e.target.closest("#drop-zone-reselect") || e.target.closest("#file-list") || startGame())
+         }
+         function resizeCanvas() {
+             var e = document.getElementById("canvas"), t = document.getElementById("canvas-container"), n = t.clientWidth, a = t.clientHeight, o = Math.min(n / e.width, a / e.height);
+             e.style.width = Math.floor(e.width * o) + "px", e.style.height = Math.floor(e.height * o) + "px"
+         }
+         function canSyncSaves() { return savesMounted && Module.FS && "function" == typeof Module.FS.syncfs }
+         async function ensureSaveFsReady() {
+             return saveFsReadyPromise || (saveFsReadyPromise = (async () => {
+                 await window.moduleReadyPromise;
+                 try { Module.FS.mkdir("/saves") } catch (e) { }
+                 try { Module.FS.mount(Module.FS.filesystems.IDBFS, {}, "/saves") } catch (e) { }
+                 savesMounted = !0, await new Promise((e => Module.FS.syncfs(!0, (t => { t && console.warn("存档系统同步异常:", t), e() })))), lastSaveSyncAt = Date.now()
+             })(), saveFsReadyPromise)
+         }
+         async function syncSaves() {
+             if (canSyncSaves()) {
+                 if (saveSyncInFlight) return saveSyncQueued = !0, saveSyncInFlight;
+                 saveSyncInFlight = new Promise(resolve => Module.FS.syncfs(false, error => {
+                     if (error) console.warn("保存存档失败:", error);
+                     else lastSaveSyncAt = Date.now();
+                     resolve(!error);
+                 }));
+                 try { return await saveSyncInFlight } finally { saveSyncInFlight = null, saveSyncQueued && (saveSyncQueued = !1, syncSaves()) }
+             }
+             return false;
+         }
+         function startSaveAutosync() { null === saveSyncIntervalId && (saveSyncIntervalId = window.setInterval((() => { syncSaves() }), 5e3)) }
+         async function startGame() {
+             dropZone.classList.remove("ready"), dropZone.classList.add("loading"), dropZone.style.pointerEvents = "none", loadStatus.style.display = "block", loadStatus.classList.remove("has-error");
+             try {
+                 loadStatus.textContent = "正在准备 WebAssembly 运行环境...", await window.moduleReadyPromise;
+                 const e = Array.from(collectedFiles.entries());
+                 let t = 0;
+                 const n = e.reduce(((e, [, t]) => e + t.size), 0);
+                 for (let a = 0; a < e.length; a++) {
+                     const [o, s] = e[a];
+                     loadStatus.textContent = "正在写入游戏虚拟资产... " + (a + 1) + "/" + e.length + ", " + (t / 1048576).toFixed(1) + "/" + (n / 1048576).toFixed(1) + " MiB";
+                     const r = new Uint8Array(await s.arrayBuffer()), i = o.split("/");
+                     let l = "/";
+                     for (let e = 0; e < i.length - 1; e++) {
+                         l += ("/" === l ? "" : "/") + i[e];
+                         try { Module.FS.mkdir(l) } catch (e) { }
+                     }
+                     Module.FS.writeFile("/" + o, r), t += s.size, (a + 1) % 4 == 0 && await new Promise((e => setTimeout(e, 0)))
+                 }
+                 loadStatus.textContent = "正在同步并载入本地存档...", await ensureSaveFsReady(), document.body.classList.remove("upload-mode"), document.body.classList.add("game-mode"), document.getElementById("upload-screen").style.display = "none", document.getElementById("canvas-container").style.display = "flex", resizeCanvas(), window.addEventListener("resize", resizeCanvas), loadStatus.style.display = "none", gameStarted = !0, lastSaveSyncAt = Date.now(), startSaveAutosync(), Module.callMain([])
+             } catch (e) {
+                 console.error("游戏启动失败:", e), loadStatus.textContent = "错误: " + (e.message || e), loadStatus.classList.add("has-error"), document.getElementById("canvas-container").style.display = "none", document.getElementById("upload-screen").style.display = "", document.body.classList.remove("game-mode"), document.body.classList.add("upload-mode"), dropZone.classList.remove("loading"), dropZone.classList.add("ready"), dropZone.style.pointerEvents = ""
+             }
+         }
+         function collectSaveFiles(e) {
+             const t = [];
+             let n;
+             try { n = Module.FS.readdir(e) } catch (e) { return t }
+             for (const a of n) {
+                 if ("." === a || ".." === a) continue;
+                 const n = e + "/" + a, o = Module.FS.stat(n);
+                 Module.FS.isDir(o.mode) ? t.push(...collectSaveFiles(n)) : t.push(n)
+             }
+             return t
+         }
+         async function exportSaves() {
+             const e = document.getElementById("save-export-btn");
+             e.disabled = !0, e.textContent = "正在导出存档...";
+             try {
+                 await ensureSaveFsReady(), await syncSaves();
+                 const e = collectSaveFiles("/saves/userdata");
+                 if (0 === e.length) return void alert("没有在浏览器中找到任何可用存档数据。");
+                 const t = new JSZip;
+                 for (const n of e) t.file(n.replace(/^\/saves\//, ""), Module.FS.readFile(n));
+                 const n = await t.generateAsync({ type: "blob" }), a = document.createElement("a");
+                 a.href = URL.createObjectURL(n), a.download = "pvz-portable-savedata.zip", a.click(), URL.revokeObjectURL(a.href)
+             } catch (e) {
+                 console.error("存档导出异常:", e), alert("存档导出失败: " + e.message)
+             } finally {
+                 e.disabled = !1, e.textContent = "导出本地存档"
+             }
+         }
+         async function importSaves(e, t) {
+             await ensureSaveFsReady(), t.disabled = !0;
+             const n = t.textContent;
+             t.textContent = "正在导入...";
+             try {
+                 const t = await JSZip.loadAsync(e), n = Object.keys(t.files).filter((e => !t.files[e].dir));
+                 for (const e of n) {
+                     let n = e;
+                     n.startsWith("userdata/") || (n = "userdata/" + n);
+                     const a = "/saves/" + n, o = a.split("/");
+                     let s = "";
+                     for (let e = 1; e < o.length - 1; e++) {
+                         s += "/" + o[e];
+                         try { Module.FS.mkdir(s) } catch (e) { }
+                     }
+                     const r = await t.files[e].async("uint8array");
+                     Module.FS.writeFile(a, r)
+                 }
+                 await syncSaves()
+             } catch (e) {
+                 console.error("导入异常:", e), alert("导入失败: " + e.message)
+             } finally {
+                 t.disabled = !1, t.textContent = n
+             }
+         }
+         async function importSaveDirectory(e, t) {
+             await ensureSaveFsReady(), t.disabled = !0;
+             const n = t.textContent;
+             t.textContent = "正在导入...";
+             try {
+                 for (const t of e) {
+                     const e = normalizeSaveImportPath(t.webkitRelativePath || t.name);
+                     if (!e) continue;
+                     const n = "/saves/userdata/" + e, a = n.split("/");
+                     let o = "";
+                     for (let e = 1; e < a.length - 1; e++) {
+                         o += "/" + a[e];
+                         try { Module.FS.mkdir(o) } catch (e) { }
+                     }
+                     const s = new Uint8Array(await t.arrayBuffer());
+                     Module.FS.writeFile(n, s)
+                 }
+                 await syncSaves()
+             } catch (e) {
+                 console.error("存档文件夹导入失败:", e), alert("存档文件夹导入失败: " + e.message)
+             } finally {
+                 t.disabled = !1, t.textContent = n
+             }
+         }
+         async function clearSaves(e) {
+             if (await ensureSaveFsReady(), !confirm("警告：此操作将永久删除此浏览器中存储的所有本地游戏存档！\n该操作不可逆，是否继续？")) return;
+             e.disabled = !0;
+             const t = e.textContent;
+             e.textContent = "正在清除...";
+             try {
+                 const n = collectSaveFiles("/saves");
+                 for (const o of n) try { Module.FS.unlink(o) } catch (s) { }
+                 function a(e) {
+                     let t;
+                     try { t = Module.FS.readdir(e) } catch (e) { return }
+                     for (const n of t) {
+                         if ("." === n || ".." === n) continue;
+                         const t = e + "/" + n;
+                         try {
+                             const e = Module.FS.stat(t);
+                             Module.FS.isDir(e.mode) && a(t)
+                         } catch (e) { }
+                     }
+                     if ("/saves" !== e) try { Module.FS.rmdir(e) } catch (e) { }
+                 }
+                 a("/saves"), await syncSaves(), alert("所有本地浏览器存档已成功清除。")
+             } catch (r) {
+                 console.error("清理存档异常:", r), alert("清理存档失败: " + r.message)
+             } finally {
+                 e.disabled = !1, e.textContent = t }
+         }
+         async function fetchLocalZip() {
+             const response = await fetch('pvz.zip', { cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+             if (!response.ok) throw new Error(`读取 pvz.zip 时收到 HTTP ${response.status}`);
+             const archive = await response.blob();
+             const expectedSize = Number(response.headers.get('Content-Length'));
+             if (archive.size === 0) throw new Error('pvz.zip 响应为空');
+             if (expectedSize > 0 && !response.headers.has('Content-Encoding') && archive.size !== expectedSize) {
+                 throw new Error(`pvz.zip 数据不完整，收到 ${archive.size} 字节，应有 ${expectedSize} 字节`);
+             }
+             return archive;
+         }
+         const startupFromLauncher = new URLSearchParams(window.location.search).has('launcher');
+         function showStartupZipError(error) {
+             console.error("游戏资源加载失败:", error);
+             loadStatus.style.display = "block";
+             loadStatus.classList.add("has-error");
+             loadStatus.textContent = `游戏资源加载失败。${error.message}`;
+         }
+         async function importStartupZip(archive) {
+             loadStatus.textContent = "正在解析本地 pvz.zip 包...";
+             await importResourceZip(archive, browseZipBtn, { throwOnError: true });
+             refreshUI();
+             if (!hasPak || !hasProperties) throw new Error('pvz.zip 缺少 main.pak 或 properties/');
+         }
+         async function autoLoadLocalZip() {
+             try {
+                 let archive;
+                 for (let attempt = 0; attempt < 2; attempt++) {
+                     loadStatus.textContent = attempt === 0 ? "正在请求 pvz.zip..." : "正在重新读取 pvz.zip...";
+                     try {
+                         archive = await fetchLocalZip();
+                         break;
+                     } catch (error) {
+                         if (attempt === 1) throw error;
+                     }
+                 }
+                 await importStartupZip(archive);
+             } catch (error) {
+                 showStartupZipError(error);
+             }
+         }
+         window.addEventListener('DOMContentLoaded', () => {
+             const urlParams = new URLSearchParams(window.location.search);
+             const uploadScreen = document.getElementById('upload-screen');
+             if (urlParams.has('input')) {
+                 uploadScreen.style.display = 'block';
+                 loadStatus.style.display = 'none';
+             } else {
+                 uploadScreen.style.display = 'block';
+                 document.getElementById('drop-zone-subtitle').style.display = 'none';
+                 document.getElementById('resource-split-actions').style.display = 'none';
+                 document.getElementById('upload-save-actions').style.display = 'none';
+                 if (startupFromLauncher) loadStatus.textContent = '正在等待启动器导入本地资源包...';
+                 else autoLoadLocalZip();
+             }
+         });
+         dropZone.addEventListener("dragover", (e => { e.preventDefault(), dropZone.classList.add("dragover") })),
+          dropZone.addEventListener("dragleave", (() => dropZone.classList.remove("dragover"))),
+          dropZone.addEventListener("drop", (async e => {
+              e.preventDefault(), dropZone.classList.remove("dragover");
+              const t = e.dataTransfer.items;
+              if (!t) return;
+              const n = [];
+              for (const e of t) {
+                  const t = e.webkitGetAsEntry ? e.webkitGetAsEntry() : null;
+                  t && n.push(t)
+              }
+              for (const e of n) if (e.isFile && e.name && e.name.toLowerCase().endsWith(".zip")) {
+                  const t = await new Promise((t => e.file(t)));
+                  await importResourceZip(t, browseZipBtn)
+              } else await traverseEntry(e, "");
+              refreshUI()
+          })),
+          browseFolderBtn.addEventListener("click", (() => fileInput.click())),
+          fileInput.addEventListener("change", (() => { handleFileList(fileInput.files), refreshUI() })),
+          browseZipBtn.addEventListener("click", (() => resourceZipInput.click())),
+          resourceZipInput.addEventListener("change", (async () => {
+              const archive = resourceZipInput.files?.[0];
+              if (!archive) return;
+              try {
+                  if (startupFromLauncher) await importStartupZip(archive);
+                  else {
+                      await importResourceZip(archive, browseZipBtn);
+                      refreshUI();
+                  }
+              } catch (error) {
+                  showStartupZipError(error);
+              } finally {
+                  resourceZipInput.value = "";
+              }
+          })),
+          dropZone.addEventListener("click", handleDropZoneActivate),
+          dropZone.addEventListener("keydown", (e => { "Enter" !== e.key && " " !== e.key || (e.preventDefault(), handleDropZoneActivate(e)) })),
+          reselectLink.addEventListener("click", (e => { e.stopPropagation(), collectedFiles.clear(), fileInput.value = "", resourceZipInput.value = "", refreshUI() })),
+          window.addEventListener("fullscreenchange", resizeCanvas),
+          document.getElementById("save-export-btn").addEventListener("click", exportSaves),
+          uploadSaveImportBtn.addEventListener("click", (() => { uploadSaveImportInput.click() })),
+          uploadSaveImportInput.addEventListener("change", (e => { const t = e.target.files[0]; t && importSaves(t, uploadSaveImportBtn), e.target.value = "" })),
+          uploadSaveImportDirBtn.addEventListener("click", (() => { uploadSaveImportDirInput.click() })),
+          uploadSaveImportDirInput.addEventListener("change", (async e => { const t = e.target.files; t && t.length > 0 && await importSaveDirectory(t, uploadSaveImportDirBtn), e.target.value = "" })),
+          uploadSaveClearBtn.addEventListener("click", (() => { clearSaves(uploadSaveClearBtn) })),
+          document.addEventListener("visibilitychange", (() => { "hidden" === document.visibilityState && syncSaves() })),
+          window.addEventListener("pagehide", (() => { syncSaves() })),
+          window.addEventListener("beforeunload", (e => { gameStarted && (syncSaves(), Date.now() - lastSaveSyncAt >= 7e3 && (e.preventDefault(), e.returnValue = "最新存档数据可能仍在同步中，请稍候或在离开前手动导出存档。")) })),
+          window.onGameExit = function () {
+              gameStarted = !1, null !== saveSyncIntervalId && (clearInterval(saveSyncIntervalId), saveSyncIntervalId = null), document.fullscreenElement && document.exitFullscreen().catch((function () { })), document.getElementById("canvas-container").style.display = "none", document.getElementById("upload-screen").style.display = "", document.body.classList.remove("game-mode"), document.body.classList.add("upload-mode"), window.removeEventListener("resize", resizeCanvas), dropZone.classList.remove("loading"), dropZone.style.pointerEvents = "", loadStatus.style.display = "none", collectedFiles.clear(), fileInput.value = "", resourceZipInput.value = "", refreshUI(), runtimeReloadScheduled || (runtimeReloadScheduled = !0, loadStatus.textContent = "正在重置 WebAssembly 运行环境...", loadStatus.classList.remove("has-error"), loadStatus.style.display = "block", window.setTimeout((() => window.location.reload()), 0))
+          }
+    </script>
+</body>
+</html>
