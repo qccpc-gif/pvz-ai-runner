@@ -5,7 +5,11 @@
 Play Plants vs. Zombies in a visible desktop browser while local scripts read the board, make moves, and log their decisions. You can edit the strategy during a fight. The launcher reloads valid edits and archives the version that cleared the level by its SHA-256 hash.
 
 The repository includes a runnable ABI 31 game bundle and archived strategies for levels 3-4 through 5-10. The verified 5-10 strategy cleared the level with all five roof cleaners still available at victory.
+## show video
 
+https://github.com/user-attachments/assets/f13d562b-8217-4927-ae55-0a38defe6ff3
+
+This demo is sped up for viewing. The game runs at its normal speed during play.
 ## Running on Windows
 
 Install Node.js 22.9 or later and either Chrome or Edge. Open PowerShell in the repository root and run the launcher. The default mode uses local scripts and requires no npm packages or API key.
