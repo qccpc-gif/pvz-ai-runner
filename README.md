@@ -62,5 +62,8 @@ node --env-file-if-exists=.env.local .\play.mjs --continue
 | `strategies/` | 根据实际通关记录导出的策略与证明 |
 | `pvz-probe-portable-ABI31/` | 可运行的浏览器游戏与探针接口手册 |
 | `pvz-probe-src-ABI31/` | 对应的原生源代码、补丁与构建说明 |
+## 项目设计文档
+
+https://my.feishu.cn/wiki/ViwvwNM6YiCGraklHarcEcxdnsh?from=from_copylink
 
 上游版本、资源来源与许可文件见 [第三方组件](THIRD_PARTY.md)。
