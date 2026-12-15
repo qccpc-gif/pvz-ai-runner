@@ -44,8 +44,12 @@ async function serveGame(port) {
   const server = createServer(async (request, response) => {
     const filename = (request.url ?? '').split('?')[0].slice(1) || 'index.html';
     const contentType = assets.get(filename);
-    if (!contentType || !['GET', 'HEAD'].includes(request.method)) {
+    if (!contentType) {
       response.writeHead(404).end();
+      return;
+    }
+    if (!['GET', 'HEAD'].includes(request.method)) {
+      response.writeHead(405, { Allow: 'GET, HEAD' }).end();
       return;
     }
 
